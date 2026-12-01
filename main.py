@@ -26,6 +26,43 @@ BTN_SHADOW = [
     ft.BoxShadow(spread_radius=0, blur_radius=6, color="#55000000", offset=ft.Offset(0, 2)),
 ]
 
+# 49球特码四区划分定义（对应 7x7 号码盘 上3行 / 下3行 / 右3列 / 左3列）
+ZONE_DEFS = [
+    {
+        "key": "top",
+        "name": "一区(上)",
+        "short": "上",
+        "desc": "上3行 · 01-21",
+        "accent": "#F87171",
+        "nums": set(range(1, 22)),
+    },
+    {
+        "key": "bottom",
+        "name": "二区(下)",
+        "short": "下",
+        "desc": "下3行 · 29-49",
+        "accent": "#60A5FA",
+        "nums": set(range(29, 50)),
+    },
+    {
+        "key": "right",
+        "name": "三区(右)",
+        "short": "右",
+        "desc": "右3列 · 21码",
+        "accent": "#34D399",
+        "nums": {n for n in range(1, 50) if (n - 1) % 7 >= 4},
+    },
+    {
+        "key": "left",
+        "name": "四区(左)",
+        "short": "左",
+        "desc": "左3列 · 21码",
+        "accent": "#FBBF24",
+        "nums": {n for n in range(1, 50) if (n - 1) % 7 <= 2},
+    },
+]
+ZONE_MAP = {z["key"]: z for z in ZONE_DEFS}
+
 
 # ==============================================================================
 # 1. 开奖数据解析、生肖展开码数与波色球工具
@@ -57,7 +94,7 @@ def make_lotto_ball(num: int, zodiac: str = "", is_special: bool = False, size: 
     ball = ft.Container(
         content=ft.Text(
             num_txt,
-            size=11 if size <= 34 else 13,
+            size=10 if size <= 26 else (11 if size <= 34 else 13),
             weight=ft.FontWeight.BOLD,
             color="#FFFFFF",
         ),
@@ -177,6 +214,167 @@ def evaluate_bet_against_draw(detail: dict, draw: dict) -> tuple:
 
 
 # ==============================================================================
+# 1.5 特码四区归属与历史遗漏统计引擎
+# ==============================================================================
+class ZoneAnalyticsEngine:
+    @staticmethod
+    def get_hit_zone_keys(sp_num: int) -> list:
+        if sp_num < 1 or sp_num > 49:
+            return []
+        return [z["key"] for z in ZONE_DEFS if sp_num in z["nums"]]
+
+    @staticmethod
+    def format_zone_label(sp_num: int) -> str:
+        if sp_num < 1 or sp_num > 49:
+            return "—"
+        hits = [ZONE_MAP[k]["short"] for k in ZoneAnalyticsEngine.get_hit_zone_keys(sp_num)]
+        if not hits:
+            return "盲区(25)"
+        return " · ".join(hits)
+
+    @staticmethod
+    def analyze(df, span: str = "100") -> dict:
+        """
+        基于同步来的开奖 DataFrame 计算每期四区归属及四区遗漏统计。
+        全量历史按由旧到新递推以保证当前连漏 100% 准确，统计汇总按所选周期切片。
+        """
+        if df is None or df.empty:
+            return {
+                "total_db": 0,
+                "sample_count": 0,
+                "zone_stats": [],
+                "timeline": [],
+                "blind_25_cnt": 0,
+                "dual_hit_cnt": 0,
+                "insight": "暂无历史开奖数据，点击顶部【同步官网并验奖】即可自动分析四区遗漏走势。",
+            }
+
+        # df 默认按最新期在前排列，提取并反转为由旧到新
+        extracted_newest = []
+        for _, r in df.iterrows():
+            info = extract_draw_row(r)
+            if 1 <= info["sp_num"] <= 49:
+                extracted_newest.append(info)
+
+        if not extracted_newest:
+            return {
+                "total_db": 0,
+                "sample_count": 0,
+                "zone_stats": [],
+                "timeline": [],
+                "blind_25_cnt": 0,
+                "dual_hit_cnt": 0,
+                "insight": "历史数据中暂无有效特码(01-49)记录。",
+            }
+
+        chronological = list(reversed(extracted_newest))
+        cur_om = {z["key"]: 0 for z in ZONE_DEFS}
+        all_max_om = {z["key"]: 0 for z in ZONE_DEFS}
+        full_timeline = []
+
+        for row in chronological:
+            sp = row["sp_num"]
+            hit_keys = []
+            om_snap = {}
+
+            for z in ZONE_DEFS:
+                zk = z["key"]
+                if sp in z["nums"]:
+                    cur_om[zk] = 0
+                    hit_keys.append(zk)
+                else:
+                    cur_om[zk] += 1
+                    if cur_om[zk] > all_max_om[zk]:
+                        all_max_om[zk] = cur_om[zk]
+                om_snap[zk] = cur_om[zk]
+
+            full_timeline.append({
+                "period": row["period"],
+                "period_display": row["period_display"],
+                "draw_date": row["draw_date"],
+                "sp_num": sp,
+                "sp_zod": row["sp_zod"],
+                "hit_keys": hit_keys,
+                "zone_label": " · ".join(ZONE_MAP[k]["short"] for k in hit_keys) if hit_keys else "盲区(25)",
+                "omissions": om_snap,
+            })
+
+        # 由新到旧排列用于展示
+        newest_timeline = list(reversed(full_timeline))
+        if span != "all":
+            try:
+                limit_n = int(span)
+                sample_timeline = newest_timeline[:limit_n]
+            except Exception:
+                sample_timeline = newest_timeline
+        else:
+            sample_timeline = newest_timeline
+
+        sample_n = len(sample_timeline)
+        blind_25_cnt = sum(1 for t in sample_timeline if t["sp_num"] == 25)
+        dual_hit_cnt = sum(1 for t in sample_timeline if len(t["hit_keys"]) >= 2)
+
+        zone_stats = []
+        for z in ZONE_DEFS:
+            zk = z["key"]
+            cur_val = cur_om[zk]
+            hit_cnt = sum(1 for t in sample_timeline if zk in t["hit_keys"])
+            sample_max = max((t["omissions"][zk] for t in sample_timeline), default=0)
+            avg_om = round((sample_n - hit_cnt) / hit_cnt, 2) if hit_cnt > 0 else float(sample_n)
+            hit_rate = round((hit_cnt / sample_n) * 100, 1) if sample_n > 0 else 0.0
+            theory_rate = 42.9
+            diff_rate = round(hit_rate - theory_rate, 1)
+
+            if cur_val == 0:
+                status_txt, status_fg, status_bg = "上期刚出", "#60A5FA", "#172554"
+            elif cur_val >= 5 or (avg_om > 0 and cur_val >= max(4, avg_om * 2.2)):
+                status_txt, status_fg, status_bg = "高遗漏预警", "#F87171", "#450A0A"
+            elif cur_val >= 3:
+                status_txt, status_fg, status_bg = "关注回补", "#FBBF24", "#451A03"
+            else:
+                status_txt, status_fg, status_bg = "正常节奏", "#34D399", "#064E3B"
+
+            zone_stats.append({
+                "key": zk,
+                "name": z["name"],
+                "short": z["short"],
+                "desc": z["desc"],
+                "accent": z["accent"],
+                "nums": z["nums"],
+                "current_omission": cur_val,
+                "sample_max_omission": sample_max,
+                "all_max_omission": all_max_om[zk],
+                "avg_omission": avg_om,
+                "hit_count": hit_cnt,
+                "hit_rate": hit_rate,
+                "diff_rate": diff_rate,
+                "status_txt": status_txt,
+                "status_fg": status_fg,
+                "status_bg": status_bg,
+            })
+
+        # 生成智能分区洞察
+        coldest = max(zone_stats, key=lambda s: (s["current_omission"], -s["hit_rate"]))
+        hottest = max(zone_stats, key=lambda s: (s["hit_rate"], -s["current_omission"]))
+        insight = (
+            f"近 {sample_n} 期中，【{coldest['name']}】当前连续遗漏 {coldest['current_omission']} 期"
+            f"（样本均漏 {coldest['avg_omission']} 期 / 全库极值 {coldest['all_max_omission']} 期）；"
+            f"【{hottest['name']}】最活跃，命中率 {hottest['hit_rate']}%（理论 42.9%）。"
+            f"双区重叠开出 {dual_hit_cnt} 期，中心盲区 25 开出 {blind_25_cnt} 期。"
+        )
+
+        return {
+            "total_db": len(full_timeline),
+            "sample_count": sample_n,
+            "zone_stats": zone_stats,
+            "timeline": sample_timeline,
+            "blind_25_cnt": blind_25_cnt,
+            "dual_hit_cnt": dual_hit_cnt,
+            "insight": insight,
+        }
+
+
+# ==============================================================================
 # 2. Excel (.xlsx) 专业报表导出引擎
 # ==============================================================================
 def _col_letter(idx_1based: int) -> str:
@@ -200,7 +398,7 @@ def _build_fallback_xlsx_bytes(sheets: list) -> bytes:
             "[Content_Types].xml",
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            f'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            f'<Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.relationships+xml"/>'
             f'<Default Extension="xml" ContentType="application/xml"/>'
             f'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             f'{sheet_overrides}'
@@ -1082,6 +1280,31 @@ def make_status_pill(text: str, fg: str, bg: str):
     )
 
 
+def make_zone_minimap(zone_nums: set, accent: str):
+    """构建 7x7 迷你分区缩略矩阵，直观呈现当前区在号码盘的位置"""
+    rows = []
+    for start in range(1, 50, 7):
+        dots = []
+        for n in range(start, start + 7):
+            in_zone = n in zone_nums
+            dots.append(
+                ft.Container(
+                    width=3,
+                    height=3,
+                    border_radius=1,
+                    bgcolor=accent if in_zone else "#1E293B",
+                )
+            )
+        rows.append(ft.Row(dots, spacing=1, tight=True))
+    return ft.Container(
+        content=ft.Column(rows, spacing=1, tight=True),
+        bgcolor="#090D16",
+        border=ft.Border.all(1, "#283548"),
+        border_radius=5,
+        padding=3,
+    )
+
+
 def make_labeled_control(label: str, ctrl: ft.Control):
     return ft.Column(
         [
@@ -1319,6 +1542,8 @@ def main(page: ft.Page):
         "pool_search": "",
         "pool_page": 0,
         "pool_size": 50,
+        "zone_span": "100",        # 30 / 50 / 100 / all
+        "zone_page": 0,            # 四区逐期走势分页
         "selected_customer": "",
         "selected_zodiacs": [],
         "selected_numbers": [],
@@ -1330,8 +1555,11 @@ def main(page: ft.Page):
         "pnl_span": "30",          # 7 / 15 / 30 / 90 / all
         "pnl_scope": "cur_lot",    # cur_lot / all_lot
         "pnl_cust": "全部",
-        # 实战看板各栏目折叠状态（当期挂单、月历汇总、投注明细、报表导出初始折叠）
+        # 各页面折叠卡片状态
         "sec_open": {
+            "zone_summary": True,
+            "zone_timeline": True,
+            "draw_pool": True,
             "track": True,
             "pending": False,
             "cust_sum": True,
@@ -1571,6 +1799,7 @@ def main(page: ft.Page):
                 return
             state["source"] = src
             state["pool_page"] = 0
+            state["zone_page"] = 0
             if state["auto_sync"]:
                 run_sync_and_settle(show_toast=False)
             render_view()
@@ -1647,9 +1876,190 @@ def main(page: ft.Page):
         )
 
         # ======================================================================
-        # 页面 0: 开奖数据
+        # 页面 0: 开奖数据（含特码四区分布与遗漏统计分析）
         # ======================================================================
         def build_tab_draw_data():
+            # ---------- 1. 特码四区遗漏计算与 2x2 看板 ----------
+            zone_data = ZoneAnalyticsEngine.analyze(df, span=state["zone_span"])
+
+            def pick_zone_to_bet(z_stat: dict):
+                state["selected_numbers"] = [str(n).zfill(2) for n in sorted(z_stat["nums"])]
+                state["tab_idx"] = 1
+                notify(f"已将【{z_stat['name']}】21个号码带入客户录单盘", "#60A5FA")
+                render_view()
+
+            span_pills = ft.Container(
+                content=ft.Row(
+                    [
+                        make_segmented_pill("30期", state["zone_span"] == "30", "#2563EB", lambda _: (state.update({"zone_span": "30", "zone_page": 0}), render_view())),
+                        make_segmented_pill("50期", state["zone_span"] == "50", "#2563EB", lambda _: (state.update({"zone_span": "50", "zone_page": 0}), render_view())),
+                        make_segmented_pill("100期", state["zone_span"] == "100", "#2563EB", lambda _: (state.update({"zone_span": "100", "zone_page": 0}), render_view())),
+                        make_segmented_pill("全部", state["zone_span"] == "all", "#2563EB", lambda _: (state.update({"zone_span": "all", "zone_page": 0}), render_view())),
+                    ],
+                    spacing=2,
+                    tight=True,
+                ),
+                bgcolor="#0D131D",
+                border=ft.Border.all(1, "#283548"),
+                border_radius=9,
+                padding=2,
+            )
+
+            zone_cards_controls = []
+            if zone_data["zone_stats"]:
+                def build_zone_card(zs: dict):
+                    cur_om = zs["current_omission"]
+                    om_color = "#EF4444" if cur_om >= 5 else ("#FBBF24" if cur_om >= 3 else ("#60A5FA" if cur_om == 0 else "#10B981"))
+                    border_highlight = "#991B1B" if cur_om >= 5 else ("#92400E" if cur_om >= 3 else "#243247")
+                    diff_txt = f"{zs['diff_rate']:+.1f}%"
+                    return ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Row(
+                                    [
+                                        ft.Row(
+                                            [
+                                                make_zone_minimap(zs["nums"], zs["accent"]),
+                                                ft.Column(
+                                                    [
+                                                        ft.Text(zs["name"], size=12, weight=ft.FontWeight.BOLD, color="#F8FAFC"),
+                                                        ft.Text(zs["desc"], size=9, color="#64748B"),
+                                                    ],
+                                                    spacing=1,
+                                                ),
+                                            ],
+                                            spacing=6,
+                                        ),
+                                        make_status_pill(zs["status_txt"], zs["status_fg"], zs["status_bg"]),
+                                    ],
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                                ft.Row(
+                                    [
+                                        ft.Text("当前遗漏", size=11, color="#94A3B8"),
+                                        ft.Text(f"{cur_om} 期", size=18, weight=ft.FontWeight.BOLD, color=om_color),
+                                    ],
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.END,
+                                ),
+                                ft.Text(
+                                    f"区间最大 {zs['sample_max_omission']}期 · 全库极值 {zs['all_max_omission']}期",
+                                    size=10,
+                                    color="#94A3B8",
+                                ),
+                                ft.Text(
+                                    f"均漏 {zs['avg_omission']}期 | {zs['hit_count']}次({zs['hit_rate']}% {diff_txt})",
+                                    size=10,
+                                    color="#CBD5E1",
+                                ),
+                                make_mini_btn(
+                                    "选该区21码录单",
+                                    "#1E293B",
+                                    lambda _, st=zs: pick_zone_to_bet(st),
+                                    border_col=zs["accent"],
+                                    fg=zs["accent"],
+                                    v_pad=4,
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=5,
+                        ),
+                        gradient=ft.LinearGradient(
+                            begin=ft.Alignment(0, -1),
+                            end=ft.Alignment(0, 1),
+                            colors=["#172132", "#0F1622"],
+                        ),
+                        border=ft.Border.all(1, border_highlight),
+                        border_radius=11,
+                        padding=9,
+                        expand=True,
+                        shadow=BTN_SHADOW,
+                    )
+
+                zs_list = zone_data["zone_stats"]
+                zone_cards_controls = [
+                    ft.Container(
+                        content=ft.Row(
+                            [
+                                ft.Icon(ft.Icons.AUTO_AWESOME, size=14, color="#FBBF24"),
+                                ft.Text(zone_data["insight"], size=11, color="#E2E8F0", expand=True),
+                            ],
+                            spacing=6,
+                            vertical_alignment=ft.CrossAxisAlignment.START,
+                        ),
+                        bgcolor="#0D131D",
+                        border=ft.Border.all(1, "#334155"),
+                        border_radius=9,
+                        padding=8,
+                    ),
+                    ft.Row([build_zone_card(zs_list[0]), build_zone_card(zs_list[1])], spacing=8),
+                    ft.Row([build_zone_card(zs_list[2]), build_zone_card(zs_list[3])], spacing=8),
+                ]
+            else:
+                zone_cards_controls = [
+                    ft.Container(
+                        content=ft.Text(zone_data["insight"], size=12, color="#64748B"),
+                        bgcolor="#0D131D",
+                        border=ft.Border.all(1, "#1E293B"),
+                        border_radius=10,
+                        padding=14,
+                        alignment=ft.Alignment(0, 0),
+                    )
+                ]
+
+            # ---------- 2. 逐期四区命中与遗漏走势明细表 ----------
+            timeline = zone_data["timeline"]
+            z_page_size = 20
+            z_total = len(timeline)
+            z_max_page = max(0, (z_total - 1) // z_page_size) if z_total > 0 else 0
+            z_cur_page = min(state["zone_page"], z_max_page)
+            state["zone_page"] = z_cur_page
+
+            def render_om_cell(is_hit: bool, om_val: int):
+                if is_hit:
+                    return make_status_pill("中", "#34D399", "#064E3B")
+                txt_col = "#EF4444" if om_val >= 5 else ("#FBBF24" if om_val >= 3 else "#94A3B8")
+                return ft.Text(f"漏{om_val}", size=11, weight=ft.FontWeight.BOLD if om_val >= 3 else ft.FontWeight.NORMAL, color=txt_col)
+
+            zone_table_rows = []
+            for t in timeline[z_cur_page * z_page_size : (z_cur_page + 1) * z_page_size]:
+                hit_set = set(t["hit_keys"])
+                oms = t["omissions"]
+                sp_ball_mini = make_lotto_ball(t["sp_num"], is_special=True, size=24)
+                lbl_col = "#F472B6" if t["sp_num"] == 25 else ("#60A5FA" if len(hit_set) >= 2 else "#CBD5E1")
+                zone_table_rows.append([
+                    ft.Text(str(t["period_display"]), size=11, color="#93C5FD", weight=ft.FontWeight.BOLD),
+                    sp_ball_mini,
+                    ft.Text(t["zone_label"], size=11, color=lbl_col, weight=ft.FontWeight.BOLD),
+                    render_om_cell("top" in hit_set, oms["top"]),
+                    render_om_cell("bottom" in hit_set, oms["bottom"]),
+                    render_om_cell("right" in hit_set, oms["right"]),
+                    render_om_cell("left" in hit_set, oms["left"]),
+                ])
+
+            zone_timeline_controls = [
+                make_table(
+                    ["期数", "特码", "所属区", "一上", "二下", "三右", "四左"],
+                    zone_table_rows,
+                    "暂无走势数据",
+                    col_spacing=9,
+                ),
+            ]
+            if z_total > z_page_size:
+                zone_timeline_controls.append(
+                    ft.Row(
+                        [
+                            make_mini_btn("◀ 上页", "#1E293B", lambda _: (state.update({"zone_page": max(0, z_cur_page - 1)}), render_view()), border_col="#334155", disabled=z_cur_page <= 0),
+                            ft.Text(f"第 {z_cur_page + 1} / {z_max_page + 1} 页", size=11, color="#94A3B8"),
+                            make_mini_btn("下页 ▶", "#1E293B", lambda _: (state.update({"zone_page": min(z_max_page, z_cur_page + 1)}), render_view()), border_col="#334155", disabled=z_cur_page >= z_max_page),
+                        ],
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        spacing=10,
+                    )
+                )
+
+            # ---------- 3. 原有全量开奖数据池（增加每期所属区徽章） ----------
             pool_df = df
             if not df.empty and state["pool_search"].strip():
                 kw = state["pool_search"].strip()
@@ -1674,18 +2084,27 @@ def main(page: ft.Page):
                         flat_balls.append(make_lotto_ball(f_num, f_zod, is_special=False, size=31))
 
                     sp_ball = make_lotto_ball(info["sp_num"], info["sp_zod"] or "—", is_special=True, size=32)
+                    z_lbl = ZoneAnalyticsEngine.format_zone_label(info["sp_num"])
+                    z_pill_fg = "#F472B6" if info["sp_num"] == 25 else "#34D399"
+                    z_pill_bg = "#500724" if info["sp_num"] == 25 else "#064E3B"
 
                     card = ft.Container(
                         content=ft.Column(
                             [
                                 ft.Row(
                                     [
-                                        ft.Container(
-                                            content=ft.Text(f"第 {info['period_display']}", size=11, weight=ft.FontWeight.BOLD, color="#93C5FD"),
-                                            bgcolor="#182234",
-                                            border=ft.Border.all(1, "#283548"),
-                                            border_radius=6,
-                                            padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+                                        ft.Row(
+                                            [
+                                                ft.Container(
+                                                    content=ft.Text(f"第 {info['period_display']}", size=11, weight=ft.FontWeight.BOLD, color="#93C5FD"),
+                                                    bgcolor="#182234",
+                                                    border=ft.Border.all(1, "#283548"),
+                                                    border_radius=6,
+                                                    padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+                                                ),
+                                                make_status_pill(f"特区: {z_lbl}", z_pill_fg, z_pill_bg),
+                                            ],
+                                            spacing=6,
                                         ),
                                         ft.Text(info["draw_date"], size=11, color="#64748B"),
                                     ],
@@ -1781,25 +2200,48 @@ def main(page: ft.Page):
                         padding=ft.Padding.symmetric(horizontal=11, vertical=5),
                         shadow=CARD_SHADOW,
                     ),
-                    make_section_header("🗄️ 全量数据池", "#10B981", f"{total_pool} 期", right_action=size_pills),
-                    ft.Row(
-                        [
-                            search_tf,
-                            make_mini_btn("筛选", "#2563EB", lambda _: (state.update({"pool_search": search_tf.value, "pool_page": 0}), render_view()), border_col="#3B82F6", v_pad=7),
-                            make_mini_btn("重置", "#334155", lambda _: (state.update({"pool_search": "", "pool_page": 0}), render_view()), border_col="#475569", v_pad=7),
-                        ],
-                        spacing=6,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    make_collapsible_card(
+                        sec_key="zone_summary",
+                        title="🎯 特码四区遗漏实时监控",
+                        accent="#F59E0B",
+                        badge_txt=f"样本 {zone_data['sample_count']} 期",
+                        body_controls=zone_cards_controls,
+                        right_action=span_pills,
                     ),
-                    *pool_cards,
-                    ft.Row(
-                        [
-                            make_mini_btn("◀ 上一页", "#1E293B", lambda _: (state.update({"pool_page": max(0, cur_page - 1)}), render_view()), border_col="#334155", disabled=cur_page <= 0),
-                            ft.Text(f"第 {cur_page + 1} / {max_page + 1} 页", size=11, color="#94A3B8"),
-                            make_mini_btn("下一页 ▶", "#1E293B", lambda _: (state.update({"pool_page": min(max_page, cur_page + 1)}), render_view()), border_col="#334155", disabled=cur_page >= max_page),
+                    make_collapsible_card(
+                        sec_key="zone_timeline",
+                        title="📈 逐期四区命中与遗漏走势",
+                        accent="#60A5FA",
+                        badge_txt=f"{z_total} 期",
+                        body_controls=zone_timeline_controls,
+                    ),
+                    make_collapsible_card(
+                        sec_key="draw_pool",
+                        title="🗄️ 全量历史开奖数据池",
+                        accent="#10B981",
+                        badge_txt=f"{total_pool} 期",
+                        right_action=size_pills,
+                        body_controls=[
+                            ft.Row(
+                                [
+                                    search_tf,
+                                    make_mini_btn("筛选", "#2563EB", lambda _: (state.update({"pool_search": search_tf.value, "pool_page": 0}), render_view()), border_col="#3B82F6", v_pad=7),
+                                    make_mini_btn("重置", "#334155", lambda _: (state.update({"pool_search": "", "pool_page": 0}), render_view()), border_col="#475569", v_pad=7),
+                                ],
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            *pool_cards,
+                            ft.Row(
+                                [
+                                    make_mini_btn("◀ 上一页", "#1E293B", lambda _: (state.update({"pool_page": max(0, cur_page - 1)}), render_view()), border_col="#334155", disabled=cur_page <= 0),
+                                    ft.Text(f"第 {cur_page + 1} / {max_page + 1} 页", size=11, color="#94A3B8"),
+                                    make_mini_btn("下一页 ▶", "#1E293B", lambda _: (state.update({"pool_page": min(max_page, cur_page + 1)}), render_view()), border_col="#334155", disabled=cur_page >= max_page),
+                                ],
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                spacing=12,
+                            ),
                         ],
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        spacing=12,
                     ),
                     ft.Container(height=12),
                 ],
