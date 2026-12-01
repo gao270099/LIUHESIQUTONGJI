@@ -1,4 +1,4 @@
-name: Build 六合客户系统 APK
+name: Build 六合四区统计系统 APK
 
 on:
   push:
