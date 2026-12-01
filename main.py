@@ -249,7 +249,6 @@ class ZoneAnalyticsEngine:
                 "insight": "暂无历史开奖数据，点击顶部【同步官网并验奖】即可自动分析四区遗漏走势。",
             }
 
-        # df 默认按最新期在前排列，提取并反转为由旧到新
         extracted_newest = []
         for _, r in df.iterrows():
             info = extract_draw_row(r)
@@ -299,7 +298,6 @@ class ZoneAnalyticsEngine:
                 "omissions": om_snap,
             })
 
-        # 由新到旧排列用于展示
         newest_timeline = list(reversed(full_timeline))
         if span != "all":
             try:
@@ -353,7 +351,6 @@ class ZoneAnalyticsEngine:
                 "status_bg": status_bg,
             })
 
-        # 生成智能分区洞察
         coldest = max(zone_stats, key=lambda s: (s["current_omission"], -s["hit_rate"]))
         hottest = max(zone_stats, key=lambda s: (s["hit_rate"], -s["current_omission"]))
         insight = (
@@ -398,7 +395,7 @@ def _build_fallback_xlsx_bytes(sheets: list) -> bytes:
             "[Content_Types].xml",
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            f'<Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.relationships+xml"/>'
+            f'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             f'<Default Extension="xml" ContentType="application/xml"/>'
             f'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             f'{sheet_overrides}'
@@ -1128,6 +1125,7 @@ def make_mini_btn(
     v_pad: int = 6,
     expand: bool = False,
     width: int = None,
+    height: int = None,
     disabled: bool = False,
 ):
     """精致紧凑立体按钮，避免 Material 默认巨型按钮臃肿"""
@@ -1153,6 +1151,7 @@ def make_mini_btn(
         alignment=ft.Alignment(0, 0),
         expand=expand,
         width=width,
+        height=height,
         shadow=None if disabled else BTN_SHADOW,
         on_click=None if disabled else on_click,
         ink=not disabled,
@@ -1273,7 +1272,7 @@ def make_section_header(title: str, accent: str = "#60A5FA", right_badge: str = 
 
 def make_status_pill(text: str, fg: str, bg: str):
     return ft.Container(
-        content=ft.Text(text, size=10, weight=ft.FontWeight.BOLD, color=fg),
+        content=ft.Text(text, size=10, weight=ft.FontWeight.BOLD, color=fg, max_lines=1),
         bgcolor=bg,
         border_radius=7,
         padding=ft.Padding.symmetric(horizontal=7, vertical=3),
@@ -1312,6 +1311,7 @@ def make_labeled_control(label: str, ctrl: ft.Control):
             ctrl,
         ],
         spacing=4,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         expand=True,
     )
 
@@ -1328,7 +1328,7 @@ def make_segmented_pill(label: str, active: bool, active_bg: str, on_click):
         ),
         bgcolor=active_bg if active else "transparent",
         border_radius=8,
-        padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+        padding=ft.Padding.symmetric(horizontal=9, vertical=5),
         alignment=ft.Alignment(0, 0),
         on_click=on_click,
         ink=True,
@@ -1555,7 +1555,7 @@ def main(page: ft.Page):
         "pnl_span": "30",          # 7 / 15 / 30 / 90 / all
         "pnl_scope": "cur_lot",    # cur_lot / all_lot
         "pnl_cust": "全部",
-        # 各页面折叠卡片状态
+        # 各页面折叠卡片状态（未展开前朝右 >，展开后向下 v）
         "sec_open": {
             "zone_summary": True,
             "zone_timeline": True,
@@ -1566,6 +1566,11 @@ def main(page: ft.Page):
             "calendar": False,
             "details": False,
             "export": False,
+            "pnl_ai": True,
+            "pnl_cust": True,
+            "pnl_dim": False,
+            "pnl_stage": False,
+            "pnl_hot": False,
         },
     }
 
@@ -1581,7 +1586,7 @@ def main(page: ft.Page):
         border_col: str = "#273549",
         grad_colors: list = None,
     ):
-        """立体可折叠卡片：点击标题/箭头/数量徽章可随时展开收起，不影响右侧操作按钮"""
+        """立体可折叠卡片：未展开前 > 朝右，展开后 v 向下；点击标题/箭头/徽章可随时展开收起"""
         is_open = bool(state["sec_open"].get(sec_key, False))
         body_box = ft.Container(
             content=ft.Column(body_controls, spacing=8),
@@ -1598,7 +1603,11 @@ def main(page: ft.Page):
             new_val = not state["sec_open"].get(sec_key, False)
             state["sec_open"][sec_key] = new_val
             body_box.visible = new_val
-            chev_icon.name = ft.Icons.KEYBOARD_ARROW_DOWN if new_val else ft.Icons.KEYBOARD_ARROW_RIGHT
+            new_icon = ft.Icons.KEYBOARD_ARROW_DOWN if new_val else ft.Icons.KEYBOARD_ARROW_RIGHT
+            # Flet 1.x 使用 .icon 属性控制图标切换，同时兼容旧属性
+            chev_icon.icon = new_icon
+            if hasattr(chev_icon, "name"):
+                chev_icon.name = new_icon
             page.update()
 
         left_header = ft.Container(
@@ -1621,7 +1630,7 @@ def main(page: ft.Page):
         if badge_txt:
             right_items.append(
                 ft.Container(
-                    content=ft.Text(badge_txt, size=10, color="#CBD5E1", weight=ft.FontWeight.BOLD),
+                    content=ft.Text(badge_txt, size=10, color="#CBD5E1", weight=ft.FontWeight.BOLD, max_lines=1),
                     bgcolor="#182234",
                     border=ft.Border.all(1, "#334155"),
                     border_radius=10,
@@ -1905,7 +1914,16 @@ def main(page: ft.Page):
                 padding=2,
             )
 
-            zone_cards_controls = []
+            span_toolbar = ft.Row(
+                [
+                    ft.Text("统计样本窗口", size=11, color="#94A3B8", weight=ft.FontWeight.BOLD),
+                    span_pills,
+                ],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+            zone_cards_controls = [span_toolbar]
             if zone_data["zone_stats"]:
                 def build_zone_card(zs: dict):
                     cur_om = zs["current_omission"]
@@ -1915,6 +1933,7 @@ def main(page: ft.Page):
                     return ft.Container(
                         content=ft.Column(
                             [
+                                # 第1行：迷你矩阵 + 区名/位置 + 右侧当前连漏大数
                                 ft.Row(
                                     [
                                         ft.Row(
@@ -1928,30 +1947,44 @@ def main(page: ft.Page):
                                                     spacing=1,
                                                 ),
                                             ],
-                                            spacing=6,
+                                            spacing=5,
                                         ),
-                                        make_status_pill(zs["status_txt"], zs["status_fg"], zs["status_bg"]),
+                                        ft.Column(
+                                            [
+                                                ft.Text(f"{cur_om}期", size=16, weight=ft.FontWeight.BOLD, color=om_color),
+                                                ft.Text("当前漏", size=9, color="#94A3B8"),
+                                            ],
+                                            horizontal_alignment=ft.CrossAxisAlignment.END,
+                                            spacing=0,
+                                        ),
                                     ],
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
+                                # 第2行：完整状态标签 + 区间/全库极值
                                 ft.Row(
                                     [
-                                        ft.Text("当前遗漏", size=11, color="#94A3B8"),
-                                        ft.Text(f"{cur_om} 期", size=18, weight=ft.FontWeight.BOLD, color=om_color),
+                                        make_status_pill(zs["status_txt"], zs["status_fg"], zs["status_bg"]),
+                                        ft.Text(
+                                            f"最大{zs['sample_max_omission']} / 极值{zs['all_max_omission']}",
+                                            size=10,
+                                            color="#94A3B8",
+                                        ),
                                     ],
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    vertical_alignment=ft.CrossAxisAlignment.END,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
-                                ft.Text(
-                                    f"区间最大 {zs['sample_max_omission']}期 · 全库极值 {zs['all_max_omission']}期",
-                                    size=10,
-                                    color="#94A3B8",
-                                ),
-                                ft.Text(
-                                    f"均漏 {zs['avg_omission']}期 | {zs['hit_count']}次({zs['hit_rate']}% {diff_txt})",
-                                    size=10,
-                                    color="#CBD5E1",
+                                # 第3行：均漏与命中率（防换行撕裂）
+                                ft.Row(
+                                    [
+                                        ft.Text(f"均漏 {zs['avg_omission']}期", size=10, color="#CBD5E1"),
+                                        ft.Text(
+                                            f"{zs['hit_count']}次 · {zs['hit_rate']}%({diff_txt})",
+                                            size=10,
+                                            color="#CBD5E1",
+                                        ),
+                                    ],
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 ),
                                 make_mini_btn(
                                     "选该区21码录单",
@@ -1972,13 +2005,13 @@ def main(page: ft.Page):
                         ),
                         border=ft.Border.all(1, border_highlight),
                         border_radius=11,
-                        padding=9,
+                        padding=8,
                         expand=True,
                         shadow=BTN_SHADOW,
                     )
 
                 zs_list = zone_data["zone_stats"]
-                zone_cards_controls = [
+                zone_cards_controls.extend([
                     ft.Container(
                         content=ft.Row(
                             [
@@ -1995,9 +2028,9 @@ def main(page: ft.Page):
                     ),
                     ft.Row([build_zone_card(zs_list[0]), build_zone_card(zs_list[1])], spacing=8),
                     ft.Row([build_zone_card(zs_list[2]), build_zone_card(zs_list[3])], spacing=8),
-                ]
+                ])
             else:
-                zone_cards_controls = [
+                zone_cards_controls.append(
                     ft.Container(
                         content=ft.Text(zone_data["insight"], size=12, color="#64748B"),
                         bgcolor="#0D131D",
@@ -2006,9 +2039,9 @@ def main(page: ft.Page):
                         padding=14,
                         alignment=ft.Alignment(0, 0),
                     )
-                ]
+                )
 
-            # ---------- 2. 逐期四区命中与遗漏走势明细表 ----------
+            # ---------- 2. 逐期四区命中与遗漏走势明细表（全宽两端对齐 + 横线贯通） ----------
             timeline = zone_data["timeline"]
             z_page_size = 20
             z_total = len(timeline)
@@ -2020,32 +2053,91 @@ def main(page: ft.Page):
                 if is_hit:
                     return make_status_pill("中", "#34D399", "#064E3B")
                 txt_col = "#EF4444" if om_val >= 5 else ("#FBBF24" if om_val >= 3 else "#94A3B8")
-                return ft.Text(f"漏{om_val}", size=11, weight=ft.FontWeight.BOLD if om_val >= 3 else ft.FontWeight.NORMAL, color=txt_col)
+                return ft.Text(
+                    f"漏{om_val}",
+                    size=11,
+                    weight=ft.FontWeight.BOLD if om_val >= 3 else ft.FontWeight.NORMAL,
+                    color=txt_col,
+                    text_align=ft.TextAlign.CENTER,
+                )
 
-            zone_table_rows = []
-            for t in timeline[z_cur_page * z_page_size : (z_cur_page + 1) * z_page_size]:
-                hit_set = set(t["hit_keys"])
-                oms = t["omissions"]
-                sp_ball_mini = make_lotto_ball(t["sp_num"], is_special=True, size=24)
-                lbl_col = "#F472B6" if t["sp_num"] == 25 else ("#60A5FA" if len(hit_set) >= 2 else "#CBD5E1")
-                zone_table_rows.append([
-                    ft.Text(str(t["period_display"]), size=11, color="#93C5FD", weight=ft.FontWeight.BOLD),
-                    sp_ball_mini,
-                    ft.Text(t["zone_label"], size=11, color=lbl_col, weight=ft.FontWeight.BOLD),
-                    render_om_cell("top" in hit_set, oms["top"]),
-                    render_om_cell("bottom" in hit_set, oms["bottom"]),
-                    render_om_cell("right" in hit_set, oms["right"]),
-                    render_om_cell("left" in hit_set, oms["left"]),
-                ])
+            slice_tl = timeline[z_cur_page * z_page_size : (z_cur_page + 1) * z_page_size]
+            if slice_tl:
+                tl_header = ft.Container(
+                    content=ft.Row(
+                        [
+                            ft.Container(content=ft.Text("期数", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=50, alignment=ft.Alignment(-1, 0)),
+                            ft.Container(content=ft.Text("特码", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=34, alignment=ft.Alignment(0, 0)),
+                            ft.Container(content=ft.Text("所属区", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), expand=True, alignment=ft.Alignment(0, 0)),
+                            ft.Container(content=ft.Text("一上", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=38, alignment=ft.Alignment(0, 0)),
+                            ft.Container(content=ft.Text("二下", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=38, alignment=ft.Alignment(0, 0)),
+                            ft.Container(content=ft.Text("三右", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=38, alignment=ft.Alignment(0, 0)),
+                            ft.Container(content=ft.Text("四左", size=11, weight=ft.FontWeight.BOLD, color="#94A3B8"), width=38, alignment=ft.Alignment(1, 0)),
+                        ],
+                        spacing=4,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    bgcolor="#182234",
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                    border=ft.Border(bottom=ft.BorderSide(1, "#273549")),
+                )
 
-            zone_timeline_controls = [
-                make_table(
-                    ["期数", "特码", "所属区", "一上", "二下", "三右", "四左"],
-                    zone_table_rows,
-                    "暂无走势数据",
-                    col_spacing=9,
-                ),
-            ]
+                tl_rows = [tl_header]
+                for idx_t, t in enumerate(slice_tl):
+                    hit_set = set(t["hit_keys"])
+                    oms = t["omissions"]
+                    sp_ball_mini = make_lotto_ball(t["sp_num"], is_special=True, size=24)
+                    lbl_col = "#F472B6" if t["sp_num"] == 25 else ("#60A5FA" if len(hit_set) >= 2 else "#CBD5E1")
+                    is_last = idx_t == len(slice_tl) - 1
+
+                    tl_rows.append(
+                        ft.Container(
+                            content=ft.Row(
+                                [
+                                    ft.Container(
+                                        content=ft.Text(str(t["period_display"]), size=11, color="#93C5FD", weight=ft.FontWeight.BOLD, max_lines=1),
+                                        width=50,
+                                        alignment=ft.Alignment(-1, 0),
+                                    ),
+                                    ft.Container(content=sp_ball_mini, width=34, alignment=ft.Alignment(0, 0)),
+                                    ft.Container(
+                                        content=ft.Text(t["zone_label"], size=11, color=lbl_col, weight=ft.FontWeight.BOLD, max_lines=1, text_align=ft.TextAlign.CENTER),
+                                        expand=True,
+                                        alignment=ft.Alignment(0, 0),
+                                    ),
+                                    ft.Container(content=render_om_cell("top" in hit_set, oms["top"]), width=38, alignment=ft.Alignment(0, 0)),
+                                    ft.Container(content=render_om_cell("bottom" in hit_set, oms["bottom"]), width=38, alignment=ft.Alignment(0, 0)),
+                                    ft.Container(content=render_om_cell("right" in hit_set, oms["right"]), width=38, alignment=ft.Alignment(0, 0)),
+                                    ft.Container(content=render_om_cell("left" in hit_set, oms["left"]), width=38, alignment=ft.Alignment(1, 0)),
+                                ],
+                                spacing=4,
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            padding=ft.Padding.symmetric(horizontal=10, vertical=7),
+                            border=None if is_last else ft.Border(bottom=ft.BorderSide(0.7, "#1E293B")),
+                        )
+                    )
+
+                zone_table_widget = ft.Container(
+                    content=ft.Column(tl_rows, spacing=0),
+                    bgcolor="#0D131D",
+                    border=ft.Border.all(1, "#1E293B"),
+                    border_radius=10,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                )
+            else:
+                zone_table_widget = ft.Container(
+                    content=ft.Text("暂无走势数据", size=12, color="#64748B"),
+                    bgcolor="#0D131D",
+                    border=ft.Border.all(1, "#1E293B"),
+                    border_radius=10,
+                    padding=14,
+                    alignment=ft.Alignment(0, 0),
+                )
+
+            zone_timeline_controls = [zone_table_widget]
             if z_total > z_page_size:
                 zone_timeline_controls.append(
                     ft.Row(
@@ -2150,7 +2242,7 @@ def main(page: ft.Page):
             search_tf = ft.TextField(
                 value=state["pool_search"],
                 hint_text="搜索期数 / 号码 / 生肖...",
-                height=34,
+                height=36,
                 text_size=12,
                 content_padding=7,
                 expand=True,
@@ -2204,29 +2296,35 @@ def main(page: ft.Page):
                         sec_key="zone_summary",
                         title="🎯 特码四区遗漏实时监控",
                         accent="#F59E0B",
-                        badge_txt=f"样本 {zone_data['sample_count']} 期",
+                        badge_txt=f"{zone_data['sample_count']}期",
                         body_controls=zone_cards_controls,
-                        right_action=span_pills,
                     ),
                     make_collapsible_card(
                         sec_key="zone_timeline",
                         title="📈 逐期四区命中与遗漏走势",
                         accent="#60A5FA",
-                        badge_txt=f"{z_total} 期",
+                        badge_txt=f"{z_total}期",
                         body_controls=zone_timeline_controls,
                     ),
                     make_collapsible_card(
                         sec_key="draw_pool",
                         title="🗄️ 全量历史开奖数据池",
                         accent="#10B981",
-                        badge_txt=f"{total_pool} 期",
-                        right_action=size_pills,
+                        badge_txt=f"{total_pool}期",
                         body_controls=[
                             ft.Row(
                                 [
+                                    ft.Text("每页展示期数", size=11, color="#94A3B8", weight=ft.FontWeight.BOLD),
+                                    size_pills,
+                                ],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            ft.Row(
+                                [
                                     search_tf,
-                                    make_mini_btn("筛选", "#2563EB", lambda _: (state.update({"pool_search": search_tf.value, "pool_page": 0}), render_view()), border_col="#3B82F6", v_pad=7),
-                                    make_mini_btn("重置", "#334155", lambda _: (state.update({"pool_search": "", "pool_page": 0}), render_view()), border_col="#475569", v_pad=7),
+                                    make_mini_btn("筛选", "#2563EB", lambda _: (state.update({"pool_search": search_tf.value, "pool_page": 0}), render_view()), border_col="#3B82F6", v_pad=8),
+                                    make_mini_btn("重置", "#334155", lambda _: (state.update({"pool_search": "", "pool_page": 0}), render_view()), border_col="#475569", v_pad=8),
                                 ],
                                 spacing=6,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2258,20 +2356,19 @@ def main(page: ft.Page):
             if state["selected_customer"] not in cust_names:
                 state["selected_customer"] = cust_names[0] if cust_names else ""
 
+            # 两个窗口统一等高 (44px) 与等宽（由 make_labeled_control 统一横向撑满，不给 Dropdown 传 expand=True）
             new_cust_tf = ft.TextField(
                 hint_text="输入新客户名称 (如: 张总)",
-                height=36,
+                height=44,
                 text_size=12,
-                content_padding=7,
-                expand=True,
+                content_padding=ft.Padding.symmetric(horizontal=10, vertical=8),
             )
             cust_dd = ft.Dropdown(
                 value=state["selected_customer"] if state["selected_customer"] else None,
                 hint_text="选择当前投注客户",
                 options=[ft.dropdown.Option(n, n) for n in cust_names],
                 text_size=12,
-                content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
-                expand=True,
+                content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                 on_select=lambda e: state.update({"selected_customer": e.control.value}),
             )
 
@@ -2672,8 +2769,11 @@ def main(page: ft.Page):
                                 make_section_header("👤 投注客户档案管理", "#FBBF24", f"{len(cust_names)} 位"),
                                 ft.Row(
                                     [
-                                        new_cust_tf,
-                                        make_mini_btn("保存客户", "#059669", on_save_customer, border_col="#10B981", v_pad=8),
+                                        make_labeled_control("新增客户", new_cust_tf),
+                                        ft.Container(
+                                            content=make_mini_btn("保存客户", "#059669", on_save_customer, border_col="#10B981", width=82, height=44),
+                                            padding=ft.Padding.only(top=18),
+                                        ),
                                     ],
                                     spacing=8,
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2682,7 +2782,7 @@ def main(page: ft.Page):
                                     [
                                         make_labeled_control("当前投注客户", cust_dd),
                                         ft.Container(
-                                            content=make_mini_btn("移除客户", "#991B1B", on_del_customer, border_col="#DC2626", fg="#FCA5A5", v_pad=8),
+                                            content=make_mini_btn("移除客户", "#991B1B", on_del_customer, border_col="#DC2626", fg="#FCA5A5", width=82, height=44),
                                             padding=ft.Padding.only(top=18),
                                         ),
                                     ],
@@ -3407,10 +3507,10 @@ def main(page: ft.Page):
                                 [
                                     ft.Text("月份:", size=12, color="#94A3B8", weight=ft.FontWeight.BOLD),
                                     ft.Dropdown(
-                                        width=155,
+                                        width=135,
                                         value=state["board_month"],
                                         text_size=12,
-                                        content_padding=ft.Padding.symmetric(horizontal=12, vertical=4),
+                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                         options=[ft.dropdown.Option(m, m) for m in avail_months],
                                         on_select=lambda e: (state.update({"board_month": e.control.value, "board_month_locked": True}), render_view()),
                                     ),
@@ -3529,7 +3629,7 @@ def main(page: ft.Page):
                                     ft.Dropdown(
                                         value=state["board_scope"],
                                         text_size=12,
-                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                         options=[
                                             ft.dropdown.Option("cur_lot", "当前彩种"),
                                             ft.dropdown.Option("all_lot", "全彩种(澳+港)"),
@@ -3542,7 +3642,7 @@ def main(page: ft.Page):
                                     ft.Dropdown(
                                         value=state["board_cust"],
                                         text_size=12,
-                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                         options=[ft.dropdown.Option(c, c) for c in cust_opts],
                                         on_select=lambda e: (state.update({"board_cust": e.control.value, "board_month_locked": False}), render_view()),
                                     ),
@@ -3585,7 +3685,7 @@ def main(page: ft.Page):
             )
 
         # ======================================================================
-        # 页面 3: 周期盈利
+        # 页面 3: 周期盈利（全量接入折叠下拉卡片）
         # ======================================================================
         def build_tab_profit_ai():
             scope_lot = state["source"] if state["pnl_scope"] == "cur_lot" else "all"
@@ -3620,7 +3720,7 @@ def main(page: ft.Page):
                                     ft.Dropdown(
                                         value=state["pnl_span"],
                                         text_size=12,
-                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                         options=[
                                             ft.dropdown.Option("7", "近7天"),
                                             ft.dropdown.Option("15", "近15天"),
@@ -3636,7 +3736,7 @@ def main(page: ft.Page):
                                     ft.Dropdown(
                                         value=state["pnl_scope"],
                                         text_size=12,
-                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                        content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                         options=[
                                             ft.dropdown.Option("cur_lot", "当前彩种"),
                                             ft.dropdown.Option("all_lot", "全彩种(澳+港)"),
@@ -3652,7 +3752,7 @@ def main(page: ft.Page):
                             ft.Dropdown(
                                 value=state["pnl_cust"],
                                 text_size=12,
-                                content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                                content_padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                                 options=[ft.dropdown.Option(c, c) for c in cust_opts],
                                 on_select=lambda e: (state.update({"pnl_cust": e.control.value}), render_view()),
                             ),
@@ -3696,11 +3796,10 @@ def main(page: ft.Page):
                         ],
                         spacing=3,
                     ),
-                    gradient=ft.LinearGradient(begin=ft.Alignment(0, -1), end=ft.Alignment(0, 1), colors=["#182233", "#101723"]),
+                    bgcolor="#0D131D",
                     border=ft.Border.all(1, col),
-                    border_radius=12,
-                    padding=10,
-                    shadow=CARD_SHADOW,
+                    border_radius=10,
+                    padding=9,
                 )
                 for title, desc, col in ai["insights"]
             ]
@@ -3760,32 +3859,65 @@ def main(page: ft.Page):
                 [
                     filter_card,
                     kpi_row,
-                    make_section_header("🤖 AI 多维智能诊断与风控建议", "#FBBF24"),
-                    *insight_cards,
-                    make_section_header("👤 客户盈利能力与 AI 行为画像榜", "#60A5FA", f"{len(cust_rows)} 人"),
-                    make_table(
-                        ["客户", "单数", "已结投入", "总派彩", "客户净利", "ROI", "胜率", "均倍", "最深追", "AI画像"],
-                        cust_rows,
-                        "暂无客户数据",
+                    make_collapsible_card(
+                        sec_key="pnl_ai",
+                        title="🤖 AI 多维智能诊断与风控建议",
+                        accent="#FBBF24",
+                        badge_txt=f"{len(insight_cards)} 条",
+                        body_controls=insight_cards,
                     ),
-                    make_section_header("🧩 玩法维度归因分析（彩种 × 特肖/特码）", "#10B981"),
-                    make_table(
-                        ["玩法维度", "结算笔", "总投入", "总派彩", "客户净利", "胜率", "返奖率"],
-                        dim_rows,
-                        "暂无已结算玩法数据",
+                    make_collapsible_card(
+                        sec_key="pnl_cust",
+                        title="👤 客户盈利能力与 AI 行为画像榜",
+                        accent="#60A5FA",
+                        badge_txt=f"{len(cust_rows)} 人",
+                        body_controls=[
+                            make_table(
+                                ["客户", "单数", "已结投入", "总派彩", "客户净利", "ROI", "胜率", "均倍", "最深追", "AI画像"],
+                                cust_rows,
+                                "暂无客户数据",
+                            ),
+                        ],
                     ),
-                    make_section_header("📈 追号轮次深度与倍投效益分析", "#A78BFA"),
-                    make_table(
-                        ["追号阶段", "结算笔", "命中率", "投入", "派彩", "客户净利"],
-                        stage_rows,
-                        "暂无追号结算数据",
+                    make_collapsible_card(
+                        sec_key="pnl_dim",
+                        title="🧩 玩法维度归因分析（彩种 × 特肖/特码）",
+                        accent="#10B981",
+                        badge_txt=f"{len(dim_rows)} 项",
+                        body_controls=[
+                            make_table(
+                                ["玩法维度", "结算笔", "总投入", "总派彩", "客户净利", "胜率", "返奖率"],
+                                dim_rows,
+                                "暂无已结算玩法数据",
+                            ),
+                        ],
                     ),
-                    make_section_header("🔥 客户高频重仓目标 Top10", "#F59E0B"),
-                    make_table(
-                        ["目标(肖/码)", "被投次数", "累计投入"],
-                        hot_rows,
-                        "暂无目标统计",
-                        fit_width=True,
+                    make_collapsible_card(
+                        sec_key="pnl_stage",
+                        title="📈 追号轮次深度与倍投效益分析",
+                        accent="#A78BFA",
+                        badge_txt=f"{len(stage_rows)} 阶",
+                        body_controls=[
+                            make_table(
+                                ["追号阶段", "结算笔", "命中率", "投入", "派彩", "客户净利"],
+                                stage_rows,
+                                "暂无追号结算数据",
+                            ),
+                        ],
+                    ),
+                    make_collapsible_card(
+                        sec_key="pnl_hot",
+                        title="🔥 客户高频重仓目标 Top10",
+                        accent="#F59E0B",
+                        badge_txt=f"{len(hot_rows)} 项",
+                        body_controls=[
+                            make_table(
+                                ["目标(肖/码)", "被投次数", "累计投入"],
+                                hot_rows,
+                                "暂无目标统计",
+                                fit_width=True,
+                            ),
+                        ],
                     ),
                     ft.Container(height=12),
                 ],
