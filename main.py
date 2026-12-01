@@ -1604,7 +1604,6 @@ def main(page: ft.Page):
             state["sec_open"][sec_key] = new_val
             body_box.visible = new_val
             new_icon = ft.Icons.KEYBOARD_ARROW_DOWN if new_val else ft.Icons.KEYBOARD_ARROW_RIGHT
-            # Flet 1.x 使用 .icon 属性控制图标切换，同时兼容旧属性
             chev_icon.icon = new_icon
             if hasattr(chev_icon, "name"):
                 chev_icon.name = new_icon
@@ -1933,7 +1932,7 @@ def main(page: ft.Page):
                     return ft.Container(
                         content=ft.Column(
                             [
-                                # 第1行：迷你矩阵 + 区名/位置 + 右侧当前连漏大数
+                                # 第1行：迷你矩阵 + 区名/位置 + 右侧当前遗漏
                                 ft.Row(
                                     [
                                         ft.Row(
@@ -1941,8 +1940,8 @@ def main(page: ft.Page):
                                                 make_zone_minimap(zs["nums"], zs["accent"]),
                                                 ft.Column(
                                                     [
-                                                        ft.Text(zs["name"], size=12, weight=ft.FontWeight.BOLD, color="#F8FAFC"),
-                                                        ft.Text(zs["desc"], size=9, color="#64748B"),
+                                                        ft.Text(zs["name"], size=11, weight=ft.FontWeight.BOLD, color="#F8FAFC"),
+                                                        ft.Text(zs["desc"], size=8.5, color="#64748B"),
                                                     ],
                                                     spacing=1,
                                                 ),
@@ -1951,8 +1950,8 @@ def main(page: ft.Page):
                                         ),
                                         ft.Column(
                                             [
-                                                ft.Text(f"{cur_om}期", size=16, weight=ft.FontWeight.BOLD, color=om_color),
-                                                ft.Text("当前漏", size=9, color="#94A3B8"),
+                                                ft.Text(f"{cur_om}期", size=14, weight=ft.FontWeight.BOLD, color=om_color),
+                                                ft.Text("当前遗漏", size=8.5, color="#94A3B8"),
                                             ],
                                             horizontal_alignment=ft.CrossAxisAlignment.END,
                                             spacing=0,
@@ -1964,27 +1963,35 @@ def main(page: ft.Page):
                                 # 第2行：完整状态标签 + 区间/全库极值
                                 ft.Row(
                                     [
-                                        make_status_pill(zs["status_txt"], zs["status_fg"], zs["status_bg"]),
+                                        ft.Container(
+                                            content=ft.Text(zs["status_txt"], size=9, weight=ft.FontWeight.BOLD, color=zs["status_fg"], max_lines=1),
+                                            bgcolor=zs["status_bg"],
+                                            border_radius=6,
+                                            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+                                        ),
                                         ft.Text(
-                                            f"最大{zs['sample_max_omission']} / 极值{zs['all_max_omission']}",
-                                            size=10,
+                                            f"最大{zs['sample_max_omission']}/极值{zs['all_max_omission']}",
+                                            size=9,
                                             color="#94A3B8",
                                         ),
                                     ],
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
-                                # 第3行：均漏与命中率（防换行撕裂）
+                                # 第3行：均漏与命中率（整体缩小字体，防止右侧百分比截断）
                                 ft.Row(
                                     [
-                                        ft.Text(f"均漏 {zs['avg_omission']}期", size=10, color="#CBD5E1"),
+                                        ft.Text(f"均漏{zs['avg_omission']}期", size=8.5, color="#CBD5E1", max_lines=1),
                                         ft.Text(
-                                            f"{zs['hit_count']}次 · {zs['hit_rate']}%({diff_txt})",
-                                            size=10,
+                                            f"{zs['hit_count']}次·{zs['hit_rate']}%({diff_txt})",
+                                            size=8.5,
                                             color="#CBD5E1",
+                                            max_lines=1,
+                                            text_align=ft.TextAlign.RIGHT,
                                         ),
                                     ],
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
                                 make_mini_btn(
                                     "选该区21码录单",
@@ -2005,7 +2012,7 @@ def main(page: ft.Page):
                         ),
                         border=ft.Border.all(1, border_highlight),
                         border_radius=11,
-                        padding=8,
+                        padding=7,
                         expand=True,
                         shadow=BTN_SHADOW,
                     )
@@ -2356,7 +2363,6 @@ def main(page: ft.Page):
             if state["selected_customer"] not in cust_names:
                 state["selected_customer"] = cust_names[0] if cust_names else ""
 
-            # 两个窗口统一等高 (44px) 与等宽（由 make_labeled_control 统一横向撑满，不给 Dropdown 传 expand=True）
             new_cust_tf = ft.TextField(
                 hint_text="输入新客户名称 (如: 张总)",
                 height=44,
