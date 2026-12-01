@@ -31,15 +31,15 @@ jobs:
 
       - name: Build Android APK
         run: |
-          flet build apk --project LottoQuantPro --product "六合客户系统" --org com.lottoquant.pro --yes --no-rich-output -vv
+          flet build apk --project LottoQuantPro --product "六合四区统计系统" --org com.lottoquant.pro --yes --no-rich-output -vv
           APK_FILE=$(ls build/apk/*.apk | head -n 1)
-          if [ -n "$APK_FILE" ] && [ "$APK_FILE" != "build/apk/六合客户系统.apk" ]; then
+          if [ -n "$APK_FILE" ] && [ "$APK_FILE" != "build/apk/六合四区统计系统.apk" ]; then
             mv "$APK_FILE" "build/apk/六合客户系统.apk"
           fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 六合客户系统-APK
+          name: 六合四区统计系统-APK
           path: build/apk/*.apk
           if-no-files-found: error
