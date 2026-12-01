@@ -1,1 +1,1 @@
-# LIUHESIQUTONGJI
+# LottoQuant_Mobile
